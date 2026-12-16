@@ -135,6 +135,8 @@ button:focus-visible, .file-btn:focus-within { outline: 2px solid var(--spot); o
 .note-chip { font-weight: 400; font-size: 0.85rem; padding: 2px 10px; border-radius: 999px; background: #ffffff12; color: var(--paper); }
 .note-chip:empty { display: none; }
 .line-text { font-family: var(--serif); font-size: clamp(1.45rem, 3.4vw, 2rem); line-height: 1.55; margin-top: 10px; color: #fff; text-wrap: balance; }
+/* 단계별 외우기 ④ 반쯤 가리기: 가린 낱말은 밑줄 칸으로 (길이는 보이게) */
+.line-text.is-faded .masked { color: #0000; border-bottom: 2px solid var(--spot); user-select: none; }
 .line-text.is-hidden .masked { color: #0000; text-shadow: 0 0 14px #fff8; user-select: none; }
 .line-diff { margin-top: 12px; font-family: var(--serif); }
 .line-diff .w { padding: 0 2px; border-radius: 3px; }
@@ -414,4 +416,5 @@ body.practice-mode .practice-panel { flex: none; }
 .line-text .aside { color: var(--muted); font-size: 0.9em; }
 .mic.listening { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .transcript[data-mode="hint"] li.mine.listening .row-text,
-.transcript[data-mode="hidden"] li.mine.listening .row-text { filter: blur(5px); }
+.transcript[data-mode="hidden"] li.mine.listening .row-text,
+.transcript[data-mode="staged"] li.mine.listening .row-text { filter: blur(5px); }
