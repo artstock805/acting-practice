@@ -16,6 +16,7 @@
   const SV = window.StatsView;
   const AV = window.Avatars;
   const VS = window.ScriptVersions;
+  const MZ = window.Memorize;
   const PQ = window.PortraitQueue.createPortraitQueue();  // 무료 그림 서비스 한도(45초에 1장) 때문에 한 장씩 받고 이 기기에 저장
   const LOG = window.PracticeLog.createLog();
   const NARRATOR_VOICE = { voiceURI: '', pitch: 1, rateScale: 0.95 };
@@ -25,7 +26,7 @@
   // 음성 인식은 대사마다 그 줄의 글자로 언어를 정함 (한국어 대본 속 영어 대사, 그 반대도 제대로 알아들음)
   const lineLocale = (item) => VC.localeOf(K.lineLanguage(speechOf(item), scriptLang()));
   const NARRATOR = '__narrator__';
-  const APP_VERSION = 'v73';  // 화면 아래에 표시 (휴대폰이 새 버전을 받았는지 확인용). sw.js의 CACHE 번호와 같이 올림
+  const APP_VERSION = 'v74';  // 화면 아래에 표시 (휴대폰이 새 버전을 받았는지 확인용). sw.js의 CACHE 번호와 같이 올림
   const DEFAULT_KEEP_GOING = 10;     // 계속 진행 기준(%): 인식률이 이보다 높으면 통과 기준 미달이어도 다음 대사로 진행
   const KEEP_GOING_PAUSE_MS = 1800;  // 넘어가기 전에 점수·틀린 곳을 보여 주는 시간
   const POST_SPEECH_GAP_MS = 350;  // 상대 대사가 끝나고 내 대사를 듣기 시작하기까지 쉬는 시간
@@ -189,7 +190,7 @@
     const sameText = text === state.text;
     if (!sameText) sceneArtRequest = null;   // 대본이 바뀌면 장면 그림 설명을 새로 받음
     update({ text, items, cast, index: 0, results: {}, mergeDismissed: [], insight: sameText ? state.insight : null, scenePlaces: sameText ? state.scenePlaces : null, sceneArt: undefined,
-      lineStats: sameText ? state.lineStats || {} : {}, opts: sameText ? state.opts : { ...state.opts, range: 'all' }, aiPick: sameText ? state.aiPick : null,
+      lineStats: sameText ? state.lineStats || {} : {}, lineStage: sameText ? state.lineStage || {} : {}, opts: sameText ? state.opts : { ...state.opts, range: 'all' }, aiPick: sameText ? state.aiPick : null,
       aiTrace: sameText ? state.aiTrace : null, insightTrace: sameText ? state.insightTrace : null });
     renderCast();
     enableTabs();
@@ -789,6 +790,16 @@
     // 내 대사 맨 앞 괄호 지문("(웃으며) …")은 말하기 전에 해설 목소리로 읽어 줌 (중간 괄호는 내가 말하는 중이라 화면으로만)
     if (item.note) { setRowPhase('speaking'); await S.speak(item.note, voiceCfg(NARRATOR)); setRowPhase(''); if (token !== runToken) return 'stop'; }
     if (!speechOf(item)) { await speakAsides(item, token); return 'next'; }   // 내 대사가 지문뿐이면 지문만 읽고 넘어감
+    // 단계별 외우기 ①: 아직 못 외운 대사는 내 배역 목소리로 먼저 들려주고 따라 말하게 함
+    if (state.opts.mode === 'staged' && MZ.stageOf(state.lineStage, state.index) === 0) {
+      setRowPhase('speaking');
+      for (const part of K.splitAsides(item.text)) {
+        if (token !== runToken) return 'stop';
+        if (part.text) await S.speak(part.text, part.aside ? voiceCfg(NARRATOR) : voiceCfg(item.character, item));
+      }
+      setRowPhase('');
+      if (token !== runToken) return 'stop';
+    }
     if (!S.canListen) return 'wait';
     return listenForLine(item, token);
   }
@@ -1053,7 +1064,15 @@
     return '음성 인식 오류: ' + code;
   }
 
-  function recordResult(index, score) { update({ results: { ...state.results, [index]: score } }); refreshTranscriptRow(index); }
+  function recordResult(index, score) {
+    // 단계별 외우기: 통과하면 그 대사를 한 단계 올리고, 절반도 못 맞히면 한 단계 내림
+    const staged = state.opts.mode === 'staged'
+      ? { lineStage: { ...(state.lineStage || {}), [index]: MZ.nextStage(MZ.stageOf(state.lineStage, index), score, state.opts.threshold / 100) } }
+      : {};
+    update({ results: { ...state.results, [index]: score }, ...staged });
+    refreshTranscriptRow(index);
+    if (state.opts.mode === 'staged') updateCounter();
+  }
 
   // 뒤에서 채점하는 중인 대사(목록에 ⏳)와 채점에 실패한 대사(⚠). 다 끝나기 전에 연습이 끝나면 다 매긴 뒤 결과를 보여 줌
   let scoringRows = new Set();
@@ -1182,9 +1201,10 @@
     if (item.type === 'scene') return renderLineCard({ who: '🎬 장면', note: '', text: item.text, mine: false, hidden: false });
     if (item.type === 'direction') return renderLineCard({ who: '📜 지문', note: '', text: item.text, mine: false, hidden: false });
     const mine = state.cast[item.character] && state.cast[item.character].mine;
-    const mode = state.opts.mode;
-    const text = mine && mode === 'hint' ? hintText(item) : shownText(item);
-    renderLineCard({ who: item.character + (mine ? ' (나)' : ''), note: item.note, text, mine, hidden: mine && mode === 'hidden' });
+    const mode = mine ? lineMode(state.index) : 'full';
+    const text = mode === 'hint' ? hintText(item) : shownText(item);
+    const stage = mine && state.opts.mode === 'staged' ? ` · ${MZ.STAGES[MZ.stageOf(state.lineStage, state.index)].label}` : '';
+    renderLineCard({ who: item.character + (mine ? ' (나)' : '') + stage, note: item.note, text, mine, hidden: mode === 'hidden', faded: mode === 'fade' });
   }
 
   // 상황판 위쪽 "대사 12 / 340": 지문·장면 줄에서는 바로 다음 대사 번호를 보여 줌
@@ -1193,17 +1213,35 @@
     let i = state.index;
     while (i < state.items.length && !lineOrdinals.has(i)) i++;
     const n = lineOrdinals.get(i) || total;
-    $('stage-count').textContent = total ? `대사 ${n} / ${total}` : '';
+    const mineIdx = state.opts.mode === 'staged' ? state.items.map((it, i) => (it.type === 'line' && state.cast[it.character] && state.cast[it.character].mine ? i : -1)).filter((i) => i >= 0) : [];
+    const learned = mineIdx.length ? ` · 외운 대사 ${MZ.progress(state.lineStage, mineIdx).mastered}/${mineIdx.length}` : '';
+    $('stage-count').textContent = total ? `대사 ${n} / ${total}${learned}` : '';
   }
 
-  function renderLineCard({ who, note, text, mine, hidden }) {
+  // 내 대사를 어떻게 보여 줄지: 'full' | 'hint' | 'fade' | 'hidden'. 단계별 외우기면 그 대사의 단계에 따라 정함
+  function lineMode(index) {
+    if (state.opts.mode !== 'staged') return state.opts.mode;
+    return ['full', 'full', 'hint', 'fade', 'hidden'][MZ.stageOf(state.lineStage, index)];
+  }
+
+  function renderLineCard({ who, note, text, mine, hidden, faded }) {
     $('line-who').textContent = who;
     $('line-note').textContent = note || '';
     const emotion = K.detectEmotion(note);
     $('line-note').style.background = emotion ? emotion.color + '33' : '';
-    $('line-text').replaceChildren(...(hidden ? maskedParts(text) : [text]));
+    $('line-text').replaceChildren(...(hidden ? maskedParts(text) : faded ? fadedParts(text) : [text]));
     $('line-text').classList.toggle('is-hidden', !!hidden);
+    $('line-text').classList.toggle('is-faded', !!faded);
     $('line-card').classList.toggle('is-mine', !!mine);
+  }
+
+  // 반쯤 가리기(단계별 외우기 ④): 외울 말에서 낱말을 하나 걸러 가리고, (괄호 지문)은 그대로
+  function fadedParts(text) {
+    return K.splitAsides(text).flatMap((p, i) => [
+      ...(i ? [' '] : []),
+      ...(p.aside ? [el('span', { className: 'aside', textContent: `(${p.text})` })]
+        : MZ.fadeParts(p.text).map((w) => (w.masked ? el('span', { className: 'masked', textContent: w.text }) : w.text))),
+    ]);
   }
 
   // 숨기기(암기 테스트): 외울 말만 가리고, 대사 속 (괄호 지문)은 그대로 보여 줌
@@ -1214,7 +1252,7 @@
     ]);
   }
 
-  function revealLine(item) { $('line-text').textContent = shownText(item); $('line-text').classList.remove('is-hidden'); $('btn-reveal').hidden = true; }
+  function revealLine(item) { $('line-text').textContent = shownText(item); $('line-text').classList.remove('is-hidden', 'is-faded'); $('btn-reveal').hidden = true; }
 
   function showDiff(item, spoken, score) {
     const box = $('line-diff');
@@ -1434,7 +1472,7 @@
 
   function prepareLiveLine(item) {
     liveWords = [];
-    if (state.opts.mode !== 'full') return;
+    if (lineMode(state.index) !== 'full') return;
     const parts = K.splitAsides(shownText(item)).flatMap((p) => (p.aside
       ? [el('span', { className: 'aside', textContent: `(${p.text}) ` })]
       : p.text.split(/\s+/).filter(Boolean).map((w) => {
@@ -1479,7 +1517,7 @@
   // 카드의 내 대사가 아직 힌트·숨기기로 가려져 있는지 (점수가 낮으면 원문과 틀린 곳을 이미 펼쳐 보여 줌)
   function lineIsCovered() {
     const item = state.items[state.index];
-    return !!item && ($('line-text').classList.contains('is-hidden') || $('line-text').textContent !== shownText(item));
+    return !!item && ($('line-text').classList.contains('is-hidden') || $('line-text').classList.contains('is-faded') || $('line-text').textContent !== shownText(item));
   }
 
   function el(tag, props) {
