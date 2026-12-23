@@ -113,6 +113,7 @@ gcloud builds submit --config cloudbuild.yaml --project=acting-practice --region
 - 남용 방지: 녹음 20초·1MB까지, IP당 분당 30회, 인스턴스 최대 3개
 - 로컬에서 서버까지 실행: `GCP_ACCESS_TOKEN=$(gcloud auth print-access-token) GCP_PROJECT=acting-practice node server.js` → http://localhost:8080
 - `audiokit.js` 무음 감지·WAV 변환 · `cloudstt.js` 휴대폰 녹음 → 서버 채점 흐름
+- 실시간 음성 인식: `sttstream.js` (WebSocket `/api/stt/stream`). 휴대폰·태블릿 웹과 앱이 말하는 동안 16kHz PCM을 보내면 Google StreamingRecognize 두 갈래로 넘깁니다. `long` 모델은 중간 결과를 받아 말한 낱말을 칠하고 대사 끝을 판단하는 데 쓰고, `chirp_3`(대본 힌트)는 채점에 씁니다. Chirp 3 스트리밍은 중간 결과를 주지 않습니다(2026-12 실측). 대사를 끝까지 말하면 침묵을 기다리지 않고 바로 채점합니다. 스트림이 안 되면 예전처럼 녹음을 `POST /api/stt`로 보냅니다. 한도는 IP당 분당 30회, 인스턴스 동시 20개, 55초, 조각 64KB, 10초 동안 아무것도 오지 않으면 닫음, 같은 주소에서 연 페이지·앱만 허용입니다. 로그에는 길이와 시간만 남습니다. 클라이언트는 `livestt.js`(앱도 같은 파일을 복사해 씀)
 
 ### Langfuse로 Claude 호출 점검
 `langfuse.js`는 Langfuse 키가 있을 때만 Claude 호출을 [Langfuse Cloud](https://cloud.langfuse.com)에 남깁니다. 키가 없으면 아무 일도 하지 않습니다. 호출 하나가 기록 하나이고, 이름은 용도별로 `claude-analyze`(배역 분석), `claude-insight`(초목표·관계도), `claude-scene-art`(장면 그림 설명)입니다. 기록에는 다음이 담깁니다.
