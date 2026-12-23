@@ -187,6 +187,16 @@ body.practice-mode { height: 100vh; height: 100dvh; min-height: 0; display: flex
 body.practice-mode main { flex: 1; min-height: 0; width: 100%; display: flex; flex-direction: column; overflow-y: auto; padding-bottom: 16px; }
 body.practice-mode #view-practice.active { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 body.practice-mode .stage { flex: none; max-height: 26vh; }
+.earphone-tip { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0 0; padding: 8px 12px; border-radius: var(--radius-sm); background: var(--stage-2); }
+.earphone-tip[hidden] { display: none; }
+/* 태블릿 가로(넓은 가로 화면): 왼쪽은 무대·대사 카드·조작부, 오른쪽은 대본 목록. 손가락으로 누르기 쉽게 버튼을 크게 */
+@media (min-width: 900px) and (orientation: landscape) {
+  body.practice-mode #view-practice.active { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(320px, 0.85fr); grid-template-rows: repeat(7, auto) 1fr; column-gap: 20px; }
+  body.practice-mode #view-practice.active > * { grid-column: 1; }
+  body.practice-mode #view-practice.active > .transcript { grid-column: 2; grid-row: 1 / -1; margin-top: 0; min-height: 0; }
+  body.practice-mode .line-text { font-size: 1.55rem; line-height: 1.55; }
+  body.practice-mode .controls button { min-height: 52px; min-width: 52px; }
+}
 body.practice-mode .transcript { flex: 1 1 0; min-height: 140px; max-height: none; margin-top: 12px; padding-right: 4px; overscroll-behavior: contain;
   border-top: 1px solid var(--line); color: #c9cfd9; font-size: 1rem; }   /* 연습 중에도 대본 목록을 읽을 수 있게 흐린 글자를 밝게 */
 

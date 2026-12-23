@@ -30,7 +30,8 @@
   const APP_VERSION = 'v77';  // 화면 아래에 표시 (휴대폰이 새 버전을 받았는지 확인용). sw.js의 CACHE 번호와 같이 올림
   const DEFAULT_KEEP_GOING = 10;     // 계속 진행 기준(%): 인식률이 이보다 높으면 통과 기준 미달이어도 다음 대사로 진행
   const KEEP_GOING_PAUSE_MS = 1800;  // 넘어가기 전에 점수·틀린 곳을 보여 주는 시간
-  const POST_SPEECH_GAP_MS = 350;  // 상대 대사가 끝나고 내 대사를 듣기 시작하기까지 쉬는 시간
+  // 휴대폰·태블릿은 스피커와 마이크가 가까워 상대 대사 끝 울림이 섞이기 쉬워 조금 더 쉼
+  const POST_SPEECH_GAP_MS = phoneOS() ? 600 : 350;  // 상대 대사가 끝나고 내 대사를 듣기 시작하기까지 쉬는 시간
   const $ = (id) => document.getElementById(id);
   const PHONE_OS = phoneOS();
   // 휴대폰은 녹음이 마이크를 잡으면 음성 인식에 무음만 들어감 → 인식이 되는 휴대폰에선 채점을 우선하고 녹음은 하지 않음
@@ -711,7 +712,20 @@
   }
 
   // ---------- 3. 연습 ----------
+  // 태블릿·휴대폰에서 처음 연습 화면을 열면 이어폰을 권함 (닫으면 이 창에서는 다시 안 보임)
+  const TIP_KEY = 'acting-practice-earphone-tip';
+  function maybeShowEarphoneTip() {
+    let closed = false;
+    try { closed = sessionStorage.getItem(TIP_KEY) === 'closed'; } catch (_) { /* 저장 불가 브라우저 */ }
+    $('earphone-tip').hidden = closed || !(PHONE_OS || navigator.maxTouchPoints > 1);
+  }
+  function closeEarphoneTip() {
+    $('earphone-tip').hidden = true;
+    try { sessionStorage.setItem(TIP_KEY, 'closed'); } catch (_) { /* 저장 불가 브라우저 */ }
+  }
+
   function goPractice() {
+    maybeShowEarphoneTip();
     if (!myNames().length) { alert('내 역할을 하나 이상 체크해 주세요.'); return; }
     showView('practice');
     renderTranscript();
@@ -1649,6 +1663,7 @@
     const openView = { practice: goPractice, insight: goInsight };
     document.querySelectorAll('.tab').forEach((t) => { t.onclick = () => (openView[t.dataset.view] || (() => showView(t.dataset.view)))(); });
     $('btn-use-staged').onclick = useStagedMode;
+    $('btn-earphone-tip-close').onclick = closeEarphoneTip;
     $('btn-sample').onclick = () => { fillScript(window.SAMPLE_SCRIPT); showDetectedLanguage(); };
     $('btn-library').onclick = openLibrary;
     $('btn-sample-en').onclick = () => { fillScript(window.SAMPLE_SCRIPT_EN); showDetectedLanguage(); };
