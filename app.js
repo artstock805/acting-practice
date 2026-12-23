@@ -26,7 +26,7 @@
   // 음성 인식은 대사마다 그 줄의 글자로 언어를 정함 (한국어 대본 속 영어 대사, 그 반대도 제대로 알아들음)
   const lineLocale = (item) => VC.localeOf(K.lineLanguage(speechOf(item), scriptLang()));
   const NARRATOR = '__narrator__';
-  const APP_VERSION = 'v74';  // 화면 아래에 표시 (휴대폰이 새 버전을 받았는지 확인용). sw.js의 CACHE 번호와 같이 올림
+  const APP_VERSION = 'v75';  // 화면 아래에 표시 (휴대폰이 새 버전을 받았는지 확인용). sw.js의 CACHE 번호와 같이 올림
   const DEFAULT_KEEP_GOING = 10;     // 계속 진행 기준(%): 인식률이 이보다 높으면 통과 기준 미달이어도 다음 대사로 진행
   const KEEP_GOING_PAUSE_MS = 1800;  // 넘어가기 전에 점수·틀린 곳을 보여 주는 시간
   const POST_SPEECH_GAP_MS = 350;  // 상대 대사가 끝나고 내 대사를 듣기 시작하기까지 쉬는 시간
@@ -576,6 +576,7 @@
   function bindOptions() {
     const o = state.opts;
     $('opt-mode').value = o.mode;
+    renderStagedGuide();
     $('opt-threshold').value = o.threshold;
     $('opt-keep-going').value = o.keepGoing ?? DEFAULT_KEEP_GOING;  // 이 옵션이 생기기 전에 저장된 설정은 기본값
     $('opt-rate').value = o.rate;
@@ -595,6 +596,7 @@
         record: recordLocked ? o.record : $('opt-record').checked } });  // 휴대폰에서 강제로 끈 건 저장하지 않음
       if (avatarChanged) renderCast();
       $('transcript').dataset.mode = state.opts.mode;
+      renderStagedGuide();
       $('opt-threshold-val').textContent = state.opts.threshold + '%';
       $('opt-keep-going-val').textContent = state.opts.keepGoing + '%';
       $('opt-rate-val').textContent = state.opts.rate.toFixed(1) + '×';
@@ -1218,6 +1220,18 @@
     $('stage-count').textContent = total ? `대사 ${n} / ${total}${learned}` : '';
   }
 
+  // 📖 단계별 외우기 사용법 안의 버튼·상태 (연습 옵션의 '내 대사 표시'와 같은 값)
+  function renderStagedGuide() {
+    const on = state.opts.mode === 'staged';
+    $('btn-use-staged').hidden = on;
+    $('staged-guide-status').textContent = on ? '✅ 지금 단계별 외우기로 연습하고 있어요.' : '';
+  }
+  function useStagedMode() {
+    $('opt-mode').value = 'staged';
+    $('opt-mode').dispatchEvent(new Event('change'));   // 연습 옵션과 같은 길로 저장·화면 갱신
+    if (state.items.length) renderItem(state.items[state.index] || state.items[0]);
+  }
+
   // 내 대사를 어떻게 보여 줄지: 'full' | 'hint' | 'fade' | 'hidden'. 단계별 외우기면 그 대사의 단계에 따라 정함
   function lineMode(index) {
     if (state.opts.mode !== 'staged') return state.opts.mode;
@@ -1589,6 +1603,7 @@
   function bindEvents() {
     const openView = { practice: goPractice, insight: goInsight };
     document.querySelectorAll('.tab').forEach((t) => { t.onclick = () => (openView[t.dataset.view] || (() => showView(t.dataset.view)))(); });
+    $('btn-use-staged').onclick = useStagedMode;
     $('btn-sample').onclick = () => { fillScript(window.SAMPLE_SCRIPT); showDetectedLanguage(); };
     $('btn-library').onclick = openLibrary;
     $('btn-sample-en').onclick = () => { fillScript(window.SAMPLE_SCRIPT_EN); showDetectedLanguage(); };
