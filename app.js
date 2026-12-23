@@ -27,7 +27,7 @@
   // 음성 인식은 대사마다 그 줄의 글자로 언어를 정함 (한국어 대본 속 영어 대사, 그 반대도 제대로 알아들음)
   const lineLocale = (item) => VC.localeOf(K.lineLanguage(speechOf(item), scriptLang()));
   const NARRATOR = '__narrator__';
-  const APP_VERSION = 'v76';  // 화면 아래에 표시 (휴대폰이 새 버전을 받았는지 확인용). sw.js의 CACHE 번호와 같이 올림
+  const APP_VERSION = 'v77';  // 화면 아래에 표시 (휴대폰이 새 버전을 받았는지 확인용). sw.js의 CACHE 번호와 같이 올림
   const DEFAULT_KEEP_GOING = 10;     // 계속 진행 기준(%): 인식률이 이보다 높으면 통과 기준 미달이어도 다음 대사로 진행
   const KEEP_GOING_PAUSE_MS = 1800;  // 넘어가기 전에 점수·틀린 곳을 보여 주는 시간
   const POST_SPEECH_GAP_MS = 350;  // 상대 대사가 끝나고 내 대사를 듣기 시작하기까지 쉬는 시간
@@ -723,8 +723,30 @@
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   // 연습 범위(전체·장면·약한 대사)를 차례로 진행. 반복이면 범위 끝에서 처음으로 (한 바퀴마다 범위를 다시 계산)
+  // 연습하는 동안 화면이 꺼지지 않게 (태블릿·휴대폰은 말하는 동안 손을 안 대서 꺼짐). 지원 안 하는 브라우저는 그냥 넘어감
+  let wakeLock = null;
+  let keepAwake = false;
+  async function keepScreenOn(on) {
+    keepAwake = on;
+    try {
+      if (on && !wakeLock && 'wakeLock' in navigator && document.visibilityState === 'visible') {
+        const lock = await navigator.wakeLock.request('screen');
+        if (!keepAwake) { lock.release(); return; }   // 기다리는 사이 연습을 멈췄으면 바로 놓음
+        wakeLock = lock;
+        lock.addEventListener('release', () => { if (wakeLock === lock) wakeLock = null; });
+      } else if (!on && wakeLock) {
+        const lock = wakeLock;
+        wakeLock = null;
+        await lock.release();
+      }
+    } catch (_) { wakeLock = null; }
+  }
+  // 다른 앱에 갔다 오면 브라우저가 잠금을 풀어 버리므로, 연습 중이면 다시 잡음
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && keepAwake) keepScreenOn(true); });
+
   async function play() {
     const token = ++runToken;
+    keepScreenOn(true);
     waiting = false;
     finishWhenScored = false;   // 다시 시작하면 '점수 모으는 중' 화면을 기다리지 않음
     setRetryButtons(false);
@@ -753,6 +775,7 @@
   // keepMic: 대사를 옮겨 다닐 때(⏭·통과 처리) 서버 채점이면 마이크를 열어 둠 (닫았다 열면 휴대폰이 허용 창을 다시 띄우기도 함)
   function stopPlayback({ keepMic = false } = {}) {
     runToken++;
+    keepScreenOn(false);
     waiting = false;
     $('btn-done-speaking').hidden = true;
     if (avatarStage) avatarStage.talk(false);
@@ -871,7 +894,9 @@
 
   // 휴대폰 + 서버: 녹음 → 말이 끝나면 자동 정지 → 서버가 글자로 바꿔 줌 → 채점. 녹음은 다시 듣기에 그대로 씀
   async function listenViaServer(item, token, threshold) {
-    setMic('⏺ 녹음 중 · 듣고 있어요… 대사를 말해 주세요.', true);
+    // 다 말했으면 ✔로 바로 채점 (침묵을 기다리지 않음). 태블릿·휴대폰에서 대사마다 1~2초씩 줄어듦
+    setMic('⏺ 녹음 중 · 대사를 말해 주세요. 다 말했으면 ✔를 누르면 바로 넘어가요.', true);
+    $('btn-done-speaking').hidden = false;
     listener = C.listen({
       lang: lineLocale(item),
       hint: speechOf(item),
@@ -1176,6 +1201,7 @@
   }
 
   function finish() {
+    keepScreenOn(false);   // 연습이 끝났으면 화면이 다시 꺼질 수 있게
     // 뒤에서 채점 중인 대사가 남았으면 다 매긴 뒤 한꺼번에 보여 줌
     finishWhenScored = scoringRows.size > 0;
     if (finishWhenScored) {
