@@ -13,6 +13,7 @@ const { insightWithClaude } = require('./insight.js');
 const { traceClaude, createLangfuseTracing, createLangfuseScorer, captureTraceId } = require('./langfuse.js');
 const { createFeedbackHandler } = require('./feedback.js');
 const { createLibraryHandler } = require('./library.js');
+const { createSttStreamHandler, createGoogleRecognizerFactory } = require('./sttstream.js');
 
 const ROOT = path.resolve(process.env.STATIC_ROOT || __dirname);
 const MAX_AUDIO_BYTES = 2 * 1024 * 1024;   // 16kHz 모노 16bit 기준 약 65초
@@ -159,6 +160,11 @@ function lineHint(req) {
   if (!raw) return '';
   let text;
   try { text = decodeURIComponent(String(raw)); } catch { return ''; }
+  return cleanHint(text);
+}
+
+function cleanHint(text) {
+  if (typeof text !== 'string') return '';
   return text.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_HINT_CHARS);
 }
 
@@ -169,18 +175,20 @@ function hintPhrases(hint) {
     .filter(Boolean);
 }
 
-// Speech v2 요청 본문 (pcm: 16bit 모노)
-function sttRequest(pcm, sampleRate, hint, languageCode) {
+// Speech v2 인식 설정 (한 번 인식·실시간 인식 공통). 힌트가 없으면 adaptation을 넣지 않음 (long 모델은 받지 않음)
+function recognitionConfig(sampleRate, hint, languageCode, model = STT_MODEL) {
   const phrases = hintPhrases(hint);
   return {
-    config: {
-      explicitDecodingConfig: { encoding: 'LINEAR16', sampleRateHertz: sampleRate, audioChannelCount: 1 },
-      languageCodes: [languageCode],
-      model: STT_MODEL,
-      ...(phrases.length ? { adaptation: { phraseSets: [{ inlinePhraseSet: { phrases: phrases.map((value) => ({ value, boost: HINT_BOOST })) } }] } } : {}),
-    },
-    content: pcm.toString('base64'),
+    explicitDecodingConfig: { encoding: 'LINEAR16', sampleRateHertz: sampleRate, audioChannelCount: 1 },
+    languageCodes: [languageCode],
+    model,
+    ...(phrases.length ? { adaptation: { phraseSets: [{ inlinePhraseSet: { phrases: phrases.map((value) => ({ value, boost: HINT_BOOST })) } }] } } : {}),
   };
+}
+
+// Speech v2 요청 본문 (pcm: 16bit 모노)
+function sttRequest(pcm, sampleRate, hint, languageCode) {
+  return { config: recognitionConfig(sampleRate, hint, languageCode), content: pcm.toString('base64') };
 }
 
 // 앞뒤 무음 자르기: 휴대폰 녹음은 말 앞뒤로 몇 초씩 조용한데, 한 글자 대사는 긴 무음 속에 있으면 인식기가 흘려 버림
@@ -377,7 +385,8 @@ function route({ handleStt, handleTts, handleAnalyze, handleInsight, handleScene
   let pathname;
   try { pathname = new URL(req.url, 'http://x').pathname; } catch { return send(res, 400, ''); }  // 예: 'GET //'
   if (pathname === '/api/stt' && req.method === 'POST') return handleStt(req, res);
-  if (pathname === '/api/stt/health' && req.method === 'GET') return sendJson(res, 200, { ok: true });
+  // stream: 실시간 인식(WebSocket)도 됨 → 이 값이 없는 예전 서버에는 클라이언트가 스트림을 열지 않음
+  if (pathname === '/api/stt/health' && req.method === 'GET') return sendJson(res, 200, { ok: true, stream: true });
   if (pathname === '/api/tts' && req.method === 'POST') return handleTts(req, res);
   if (pathname === '/api/analyze' && req.method === 'POST') return handleAnalyze(req, res);
   if (pathname === '/api/insight' && req.method === 'POST') return handleInsight(req, res);
@@ -444,13 +453,32 @@ function createServer(opts) {
       });
   });
   server.on('clientError', (_err, socket) => { if (socket.writable) socket.end('HTTP/1.1 400 Bad Request\r\n\r\n'); });
+  // 실시간 음성 인식 (WebSocket). 한도는 /api/stt와 같은 값이지만 따로 셈
+  const openRecognizer = (opts && opts.openRecognizer) || createGoogleRecognizerFactory({ location: STT_LOCATION, getProjectId, recognitionConfig });
+  const streams = createSttStreamHandler({
+    allow: (opts && opts.streamAllow) || createRateLimiter(RATE_LIMIT),
+    allowGlobal: (opts && opts.streamAllowGlobal) || createRateLimiter(GLOBAL_LIMIT),
+    clientIp, cleanHint,
+    languageOf: (lang) => (SPEECH_LANGS.has(lang) ? lang : 'ko-KR'),
+    openRecognizer,
+    ...(opts && opts.streamOptions),
+  });
+  // 실시간 인식 라이브러리를 미리 불러 둠 (실행할 때만 부름: 테스트는 Google 라이브러리를 불러오지 않음)
+  server.warmStreams = () => { if (openRecognizer.warm) openRecognizer.warm(); };
+  server.on('upgrade', (req, socket, head) => {
+    try { streams.handleUpgrade(req, socket, head); } catch (err) { console.error('[stt-stream]', err.message); socket.destroy(); }
+  });
   return server;
 }
 
 if (require.main === module) {
   process.on('unhandledRejection', (err) => console.error('[unhandledRejection]', err));
   const port = Number(process.env.PORT) || 8080;
-  createServer().listen(port, () => console.log(`acting-practice on :${port} (static: ${ROOT})`));
+  const server = createServer();
+  server.listen(port, () => {
+    console.log(`acting-practice on :${port} (static: ${ROOT})`);
+    setImmediate(() => { try { server.warmStreams(); } catch (err) { console.error('[stt-stream] warm', err.message); } });
+  });
 }
 
-module.exports = { parseWavHeader, validateWav, createRateLimiter, createServer, clientIp, lineHint, speechLanguage, sttRequest, trimSilence, recognize, sttTimeoutMs, takeInfo, MAX_AUDIO_SECONDS };
+module.exports = { parseWavHeader, validateWav, createRateLimiter, createServer, clientIp, lineHint, cleanHint, speechLanguage, sttRequest, recognitionConfig, trimSilence, recognize, sttTimeoutMs, takeInfo, MAX_AUDIO_SECONDS };

@@ -90,7 +90,37 @@
     return buffer;
   }
 
-  const api = { DEFAULTS, NO_SIGNAL_PEAK, createSilenceDetector, rms, encodeWav };
+  // 마이크 파형(-1~1, 기기 샘플레이트) → 16kHz 16bit PCM. 실시간 인식으로 흘려보낼 때 씀 (구간 평균으로 줄임)
+  // 조각마다 따로 줄이면 경계에서 샘플이 빠져 '딸깍'이 생기고 인식이 흐려졌음 → 남은 샘플·위치를 다음 조각에 이어 씀
+  function createPcm16Resampler(fromRate, toRate = 16000) {
+    const ratio = fromRate / toRate;
+    let carry = new Float32Array(0);
+    let pos = 0;
+    return function push(samples) {
+      const data = new Float32Array(carry.length + samples.length);
+      data.set(carry);
+      data.set(samples, carry.length);
+      const out = new Int16Array(Math.max(0, Math.floor((data.length - pos) / ratio)));
+      let n = 0;
+      while (n < out.length && pos + ratio <= data.length + 1e-9) {
+        const start = Math.floor(pos);
+        const end = Math.min(data.length, Math.max(start + 1, Math.floor(pos + ratio)));
+        let sum = 0;
+        for (let j = start; j < end; j++) sum += data[j];
+        const v = Math.max(-1, Math.min(1, sum / (end - start)));
+        out[n++] = Math.round(v < 0 ? v * 0x8000 : v * 0x7fff);
+        pos += ratio;
+      }
+      const keepFrom = Math.min(data.length, Math.floor(pos));
+      carry = data.slice(keepFrom);
+      pos -= keepFrom;
+      return n === out.length ? out : out.slice(0, n);
+    };
+  }
+
+  const toPcm16 = (samples, fromRate, toRate = 16000) => createPcm16Resampler(fromRate, toRate)(samples);
+
+  const api = { DEFAULTS, NO_SIGNAL_PEAK, createSilenceDetector, rms, encodeWav, toPcm16, createPcm16Resampler };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.AudioKit = api;
 })(this);

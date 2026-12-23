@@ -5,6 +5,7 @@
 
   const A = root.AudioKit;
   const R = root.Recorder;
+  const L = root.LiveSTT;
   const TARGET_RATE = 16000;
   const POLL_MS = 50;
   const RESUME_WAIT_MS = 500;
@@ -13,19 +14,24 @@
   const NO_SIGNAL_RETRY_MS = 1000;  // 실시간 소리 크기가 이만큼 내내 0이면 녹음 조각을 풀어 잼
   const DECODE_EVERY_MS = 300;      // 녹음 조각을 푸는 간격 (마지막 이만큼의 소리 크기를 봄)
   const MAX_HINT_CHARS = 300;   // 서버가 받는 힌트 길이 한도와 같게
+  const TAP_SIZE = 4096;        // 실시간 인식으로 보내는 소리 조각 크기 (48kHz에서 약 0.09초)
   const Ctx = root.AudioContext || root.webkitAudioContext;
 
   // 서버가 있는 배포(Cloud Run)에서만 true. 로컬 실행기(serve.ps1)나 정적 호스팅은 404라 false
-  let availability = null;
-  function checkAvailable() {
-    if (!availability) {
-      availability = fetch('api/stt/health', { cache: 'no-store' })
+  let health = null;
+  function checkHealth() {
+    if (!health) {
+      health = fetch('api/stt/health', { cache: 'no-store' })
         .then((res) => res.ok && res.json())
-        .then((body) => !!(body && body.ok))
-        .catch(() => false);
+        .catch(() => null);
     }
-    return availability;
+    return health;
   }
+  const checkAvailable = () => checkHealth().then((body) => !!(body && body.ok));
+  // 실시간 인식(말하는 동안 낱말 칠하기·대사 끝 바로 채점)도 되는 서버인지. 이번 실행에서 연달아 두 번 실패하면 끔
+  const STREAM_GIVE_UP_FAILS = 2;
+  let streamFails = 0;
+  const checkStream = () => checkHealth().then((body) => !!(body && body.stream && L && root.WebSocket));
 
   // 휴대폰은 사용자가 누른 순간에만 오디오를 켜게 해 줌 → ▶ 시작 클릭 안에서 불러 하나를 켜 두고 계속 씀
   let sharedCtx = null;
@@ -44,7 +50,11 @@
   // minMs: 이보다 일찍 조용해지면 숨 고르기로 보고 끝내지 않음 (긴 대사가 중간에 끊기지 않게)
   // quickAfterMs: 보통 속도로 다 말했을 시간. 이 뒤로는 짧게만 조용해도 바로 채점
   // blindMs: 소리 크기를 끝내 못 잴 때 녹음을 끝낼 시간 (대사 길이로 정함)
-  function listen({ onPhase, hint = '', silenceMs, maxMs, minMs, quickAfterMs, quickSilenceMs, blindMs, lang = 'ko-KR' } = {}) {
+  // stream: 말하는 동안 서버로 소리를 흘려보내 실시간 인식 (실패하면 지금처럼 녹음 업로드로 채점)
+  //   onInterim(text): 지금까지 들린 말 · shouldStopEarly(text): true면 침묵을 기다리지 않고 바로 끝냄 (대사를 끝까지 말함)
+  //   shouldKeepListening(heard, idleMs, elapsedMs): 말이 멈춰도 대사를 아직 다 안 했으면 true (천천히 쉬어 가며 하는 대사)
+  function listen({ onPhase, hint = '', silenceMs, maxMs, minMs, quickAfterMs, quickSilenceMs, blindMs, lang = 'ko-KR',
+    stream = false, onInterim, shouldStopEarly, shouldKeepListening } = {}) {
     let stopped = false;
     let timer = null;
     let source = null;
@@ -54,6 +64,19 @@
     const diag = { ctx: '', peak: 0, threshold: 0, outcome: '', uploadKB: null };
     unlock();
     const ctx = sharedCtx;
+    let tap = null;            // 실시간 인식으로 소리를 보내는 노드
+    let heard = '';            // 실시간 인식으로 지금까지 들린 말
+    let matched = '';          // 대사를 끝까지 말했다고 판단한 순간의 들린 말
+    const live = stream && L ? L.openLiveStream({
+      url: L.streamUrl(root.location.href), hint, lang,
+      onPartial: (text) => {
+        if (stopped) return;
+        heard = text;
+        if (onInterim) onInterim(text);
+        if (!matched && shouldStopEarly && shouldStopEarly(text) && finishLoop) { matched = text; finishLoop('matched'); }
+      },
+      onFail: () => { streamFails++; diag.stream = 'failed'; },
+    }) : null;
     let resolveFn;
     let rejectFn;
     const promise = new Promise((res, rej) => { resolveFn = res; rejectFn = rej; });
@@ -62,7 +85,13 @@
     let recordedFn;
     const recorded = new Promise((res) => { recordedFn = res; });
 
-    const cleanup = () => { clearInterval(timer); clearTimeout(timer); if (source) source.disconnect(); source = null; };
+    const cleanup = () => {
+      clearInterval(timer); clearTimeout(timer);
+      if (source) source.disconnect();
+      if (tap) { tap.onaudioprocess = null; tap.disconnect(); }
+      source = null; tap = null;
+    };
+    const closeLive = () => { if (live) live.close(); };
 
     (async () => {
       await R.start();
@@ -75,17 +104,27 @@
       if (outcome === 'paused' && !stopped) { clearInterval(timer); outcome = await timedTake(); }
       diag.takeMs = Date.now() - startedAt;   // 녹음 길이 (말을 마친 뒤 기다린 시간 포함) — 서버 로그로 어디서 느린지 봄
       cleanup();
-      if (stopped) return;
+      if (stopped) return closeLive();
       // 소리 크기를 못 재는 경우(no-signal)는 말이 없었다고 단정하지 않고 서버에 맡김
-      if (outcome === 'no-speech') { R.discard(); recordedFn(null); return resolveFn(EMPTY); }
+      if (outcome === 'no-speech') { closeLive(); R.discard(); recordedFn(null); return resolveFn(EMPTY); }
+      // 실시간 인식의 최종 결과를 녹음 마무리와 동시에 요청 (실시간 소리가 0이라 들린 말도 없으면 바로 업로드로)
+      const useLive = live && live.live && !matched && (heard || !diag.fromRecording) && outcome !== 'timed' && outcome !== 'paused';
+      const streamed = useLive ? live.end() : Promise.resolve(null);
       const blob = await R.stop();
-      if (!blob || stopped) { recordedFn(null); return resolveFn(EMPTY); }
+      if (!blob || stopped) { closeLive(); recordedFn(null); return resolveFn(EMPTY); }
       recordedFn(blob);
       if (onPhase) onPhase('upload');
+      // 대사를 끝까지 맞게 말한 게 실시간 인식으로 확인됐으면 그 말로 바로 채점 (침묵·서버 최종 결과를 기다리지 않음)
+      if (matched) { closeLive(); streamFails = 0; diag.stream = 'matched'; return resolveFn({ text: matched, segments: [], blob }); }
+      const final = await streamed;
+      closeLive();
+      if (final && final.text) { streamFails = 0; diag.stream = 'final'; return resolveFn({ ...final, blob }); }
+      if (live) diag.stream = diag.stream || 'upload';
       resolveFn({ ...(await transcribe(blob, upload.signal, diag, hint, lang)), blob });
     })().catch((err) => {
       recordedFn(null);
       cleanup();
+      closeLive();
       R.release();  // 실패하면 마이크를 놓아야 휴대폰 내장 인식 등 다음 시도가 소리를 받음
       if (stopped) return;
       rejectFn(err);
@@ -102,6 +141,7 @@
       mute.gain.value = 0;
       analyser.connect(mute);
       mute.connect(ctx.destination);
+      if (live) startTap(mute);
       const frame = new Float32Array(analyser.fftSize);
       const detector = A.createSilenceDetector({ ...(silenceMs ? { silenceMs } : {}), ...(maxMs ? { maxMs } : {}), ...(minMs ? { minMs } : {}),
         ...(quickAfterMs ? { quickAfterMs } : {}), ...(quickSilenceMs ? { quickSilenceMs } : {}), ...(blindMs ? { blindMs } : {}) });
@@ -110,6 +150,7 @@
       let fromRecording = false;   // 실시간 소리 크기가 0이라 녹음 조각을 풀어 재는 중
       let decoding = false;
       let lastDecodeAt = 0;
+      let loudAt = startedAt;      // 마지막으로 말소리가 들린 시각 (실시간 인식으로 끝내기를 미룰 때 씀)
       const outcome = await new Promise((done) => {
         finishLoop = done;
         timer = setInterval(() => {
@@ -131,7 +172,17 @@
             return;
           }
           analyser.getFloatTimeDomainData(frame);
-          const result = detector.update(A.rms(frame), Date.now());
+          const now = Date.now();
+          const level = A.rms(frame);
+          if (level >= detector.threshold) loudAt = now;
+          const result = detector.update(level, now);
+          if (heard && live && live.live && shouldKeepListening && detector.spoke) {
+            const keep = shouldKeepListening(heard, now - loudAt, now - startedAt);
+            // 들린 말이 대사의 앞부분뿐이면 숨 고르기로 보고 더 기다림 (천천히 쉬어 가며 하는 대사가 끊기지 않게)
+            if (result === 'speech-end' && keep) return;
+            // 대사 끝 낱말까지 들렸고 잠깐 멈췄으면 긴 침묵을 기다리지 않고 바로 끝냄
+            if (!result && !keep) return done('speech-end');
+          }
           if (result) done(result);
         }, POLL_MS);
       });
@@ -158,6 +209,20 @@
       }
     }
 
+    // 마이크 소리를 16kHz PCM으로 바꿔 실시간 인식으로 보냄. 이 기능이 없는 브라우저면 실시간 인식 없이 진행
+    function startTap(sink) {
+      try {
+        tap = ctx.createScriptProcessor(TAP_SIZE, 1, 1);
+        const toPcm = A.createPcm16Resampler(ctx.sampleRate);
+        tap.onaudioprocess = (e) => { if (live.live) live.send(toPcm(e.inputBuffer.getChannelData(0))); };
+        source.connect(tap);
+        tap.connect(sink);   // 소리 0인 출력에 이어 둬야 처리가 돎
+      } catch (_) {
+        tap = null;
+        live.close();
+      }
+    }
+
     // 오디오가 끝내 켜지지 않으면(휴대폰 자동 재생 제한) 정해진 시간만 녹음
     async function timedTake() {
       const takeMs = Math.max(TIMED_TAKE_MS, maxMs || 0);
@@ -177,6 +242,7 @@
       finish() { if (finishLoop) finishLoop('finished'); },
       stop() {
         stopped = true;
+        closeLive();
         if (finishLoop) finishLoop('stopped');
         upload.abort();
         cleanup();
@@ -233,5 +299,8 @@
     return transcribe(blob, undefined, {}, hint, lang);
   }
 
-  root.CloudSTT = { checkAvailable, unlock, listen, transcribeRecording };
+  // 실시간 인식을 이번 실행에서 계속 써도 되는지 (서버가 지원하고, 연달아 실패하지 않았으면)
+  const streamUsable = () => streamFails < STREAM_GIVE_UP_FAILS;
+
+  root.CloudSTT = { checkAvailable, checkStream, streamUsable, unlock, listen, transcribeRecording };
 })(window);

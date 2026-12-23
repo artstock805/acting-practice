@@ -106,3 +106,22 @@ test('encodeWav clips out-of-range samples instead of wrapping', () => {
   assert.strictEqual(buf.readInt16LE(44), 0x7fff);
   assert.strictEqual(buf.readInt16LE(46), -0x8000);
 });
+
+test('toPcm16 downsamples device audio to 16kHz 16-bit PCM', () => {
+  const pcm = A.toPcm16(new Float32Array(4800).fill(0.5), 48000);
+  assert.strictEqual(pcm.length, 1600);
+  assert.strictEqual(pcm[0], Math.round(0.5 * 0x7fff));
+  const clipped = A.toPcm16(Float32Array.from([2, -2, 0]), 16000);
+  assert.deepStrictEqual(Array.from(clipped), [0x7fff, -0x8000, 0]);
+  assert.strictEqual(A.toPcm16(new Float32Array(4410), 44100).length, 1600);
+});
+
+test('pcm16 resampler keeps chunk boundaries seamless (no dropped samples)', () => {
+  const push = A.createPcm16Resampler(44100);
+  let total = 0;
+  for (let i = 0; i < 100; i++) total += push(new Float32Array(4096).fill(0.25)).length;
+  // 409600 samples at 44.1kHz → 16kHz = 148607.7 → 148607 (조각마다 버리면 148600)
+  assert.strictEqual(total, 148607);
+  const push48 = A.createPcm16Resampler(48000);
+  assert.deepStrictEqual([push48(new Float32Array(4)).length, push48(new Float32Array(5)).length], [1, 2]);
+});

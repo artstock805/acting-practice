@@ -27,7 +27,7 @@
   // 음성 인식은 대사마다 그 줄의 글자로 언어를 정함 (한국어 대본 속 영어 대사, 그 반대도 제대로 알아들음)
   const lineLocale = (item) => VC.localeOf(K.lineLanguage(speechOf(item), scriptLang()));
   const NARRATOR = '__narrator__';
-  const APP_VERSION = 'v77';  // 화면 아래에 표시 (휴대폰이 새 버전을 받았는지 확인용). sw.js의 CACHE 번호와 같이 올림
+  const APP_VERSION = 'v78';  // 화면 아래에 표시 (휴대폰이 새 버전을 받았는지 확인용). sw.js의 CACHE 번호와 같이 올림
   const DEFAULT_KEEP_GOING = 10;     // 계속 진행 기준(%): 인식률이 이보다 높으면 통과 기준 미달이어도 다음 대사로 진행
   const KEEP_GOING_PAUSE_MS = 1800;  // 넘어가기 전에 점수·틀린 곳을 보여 주는 시간
   // 휴대폰·태블릿은 스피커와 마이크가 가까워 상대 대사 끝 울림이 섞이기 쉬워 조금 더 쉼
@@ -38,6 +38,7 @@
   const RECORD_BLOCKS_SCORING = !!PHONE_OS && S.canListen;
   // 서버(Cloud Run)가 있으면 휴대폰도 녹음 파일을 서버로 보내 채점 → 녹음과 채점을 둘 다 할 수 있음
   let cloudReady = false;
+  let cloudStream = false;   // 서버 실시간 인식(말하는 동안 낱말 칠하기·대사 끝 바로 채점)을 쓸 수 있음
   const NOTE_PHONE_LOCAL = '📱 휴대폰에서는 음성 채점과 녹음을 동시에 할 수 없어, 채점을 우선하고 녹음은 하지 않습니다. 녹음해서 다시 들으려면 PC에서 연습하세요.';
   const NOTE_PHONE_CLOUD = '📱 휴대폰에서는 내 대사를 서버로 보내 채점합니다(“네.” 같은 짧은 대사도 알아들어요). 말을 마치면 1~3초 뒤에 결과가 나와요. 녹음을 끄면 다시 듣기용 녹음만 남기지 않습니다.';
 
@@ -911,7 +912,18 @@
     // 다 말했으면 ✔로 바로 채점 (침묵을 기다리지 않음). 태블릿·휴대폰에서 대사마다 1~2초씩 줄어듦
     setMic('⏺ 녹음 중 · 대사를 말해 주세요. 다 말했으면 ✔를 누르면 바로 넘어가요.', true);
     $('btn-done-speaking').hidden = false;
+    // 실시간 인식: 말하는 동안 낱말을 칠하고, 대사를 끝까지 말하면 침묵을 기다리지 않고 바로 채점 (안 되면 녹음 업로드로)
+    const live = cloudStream && C.streamUsable();
+    if (live) prepareLiveLine(item);
     listener = C.listen({
+      stream: live,
+      onInterim: (t) => { if (token === runToken) showInterim(item, t); },
+      // 거의 그대로 말했고 마지막 낱말까지 들렸을 때만 (끝 음절을 말하기 전에 녹음이 끊기지 않게)
+      shouldStopEarly: (t) => K.similarity(speechOf(item), t) >= Math.max(threshold, 0.9) && coverageOf(item, t) >= 1,
+      shouldKeepListening: (heard, idleMs, elapsedMs) => K.keepListening({
+        coverage: coverageOf(item, heard), idleMs, elapsedMs,
+        silenceMs: K.silenceForLine(speechOf(item)), maxMs: K.takeMsForLine(speechOf(item)),
+      }),
       lang: lineLocale(item),
       hint: speechOf(item),
       silenceMs: K.silenceForLine(speechOf(item)),
@@ -957,13 +969,13 @@
     listener = null;
     if (token !== runToken) return 'wait';
     if (result.blob && state.opts.record !== false) saveTake(state.index, result.blob);   // 녹음을 꺼 두면 채점에만 쓰고 남기지 않음
-    const endedBy = { 'speech-end': 'pause', max: 'max', timed: 'max' }[diag.outcome] || '';
+    const endedBy = { 'speech-end': 'pause', max: 'max', timed: 'max', matched: 'matched' }[diag.outcome] || '';
     return judgeLine(item, pickFromSegments(speechOf(item), result), threshold, cloudDiagnosis(diag), endedBy);
   }
 
   // 점수가 낮을 때 왜 듣기를 끝냈는지 알려 줌 (말하는 중에 끊겼는지 확인용)
   const END_REASONS = {
-    pause: '말이 멈춰서', max: '이 대사의 최대 녹음 시간이 지나서', 'phone-ended': '휴대폰이 듣기를 끝내서',
+    pause: '말이 멈춰서', max: '이 대사의 최대 녹음 시간이 지나서', matched: '대사를 끝까지 말한 것으로 들려서', 'phone-ended': '휴대폰이 듣기를 끝내서',
     'no-speech': '말소리가 안 들려서', aborted: '듣기가 중단돼서',
   };
   const endNote = (endedBy) => (END_REASONS[endedBy] ? ` · 듣기 종료: ${END_REASONS[endedBy]}` : '');
@@ -977,7 +989,7 @@
   // 서버 채점이 실패했을 때: 오디오 상태, 들린 최대 소리 크기, 무음 감지 결과, 업로드 크기
   function cloudDiagnosis(d) {
     const upload = d.uploadKB === null ? '업로드 안 함' : `업로드 ${d.uploadKB}KB`;
-    return `\n[진단] ${PHONE_OS} 서버채점 · 오디오 ${d.ctx || '?'} · 최대 ${d.peak.toFixed(4)} / 기준 ${d.threshold.toFixed(4)} · ${d.outcome || '?'} · ${upload}`;
+    return `\n[진단] ${PHONE_OS} 서버채점 · 오디오 ${d.ctx || '?'} · 최대 ${d.peak.toFixed(4)} / 기준 ${d.threshold.toFixed(4)} · ${d.outcome || '?'} · ${upload}${d.stream ? ` · 실시간 ${d.stream}` : ''}`;
   }
 
   const flowMode = () => state.opts.flow !== false;
@@ -1830,6 +1842,7 @@
     window.addEventListener('pagehide', () => R.release());  // 앱을 닫거나 다른 화면으로 가면 마이크를 놓음
     // 서버가 있는지는 PC에서도 확인 (PC는 내장 인식이 못 알아들은 녹음을 서버에 다시 맡김)
     C.checkAvailable().then((ok) => { cloudReady = ok; if (ok && RECORD_BLOCKS_SCORING) bindOptions(); });
+    C.checkStream().then((ok) => { cloudStream = ok; });
     if (RECORD_BLOCKS_SCORING) {
       // 휴대폰은 터치 안에서만 오디오를 켜게 해 줌. 연습은 ▶ 말고도 여러 경로로 시작되니 화면 어디를 눌러도 켜 둠
       document.addEventListener('pointerdown', () => C.unlock(), { capture: true, passive: true });
