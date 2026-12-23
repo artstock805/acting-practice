@@ -371,6 +371,14 @@ body.practice-mode .range-bar { flex: none; }
 .practice-panel { margin-top: 10px; }
 .practice-panel > summary { cursor: pointer; color: var(--muted); font-size: 0.9rem; width: fit-content; padding: 4px 0; }
 .practice-panel > .range-bar { margin-top: 6px; }
+/* 단계별 외우기 사용법 */
+.guide-body { margin-top: 6px; padding: 12px 14px; border-radius: var(--radius-sm); background: var(--stage-2); color: var(--paper); font-size: 0.9rem; line-height: 1.6; }
+.guide-body p { margin: 0 0 8px; }
+.guide-steps { margin: 0 0 8px; padding-left: 0; list-style: none; display: grid; gap: 2px; }
+.guide-steps b { display: inline-block; min-width: 9.5em; color: var(--spot); }
+.guide-notes { margin: 0 0 10px; padding-left: 18px; color: var(--muted); }
+.guide-notes b { color: var(--paper); }
+.guide-actions { align-items: center; gap: 10px; margin: 0; }
 body.practice-mode .practice-panel { flex: none; }
 .stats-dialog { width: min(560px, calc(100% - 32px)); text-align: left; }
 .stats-body h2 { text-align: center; }

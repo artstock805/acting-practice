@@ -106,6 +106,7 @@
       <details class="options-panel">
       <summary>⚙️ 연습 옵션 <small class="when-closed">눌러서 열기</small><small class="when-open">눌러서 접기</small></summary>
       <fieldset class="options">
+        <div class="option-row">
         <label>내 대사 표시
           <select id="opt-mode">
             <option value="staged">단계별 외우기 (처음 외울 때 추천)</option>
@@ -114,6 +115,9 @@
             <option value="hidden">숨기기 (암기 테스트)</option>
           </select>
         </label>
+          <button type="button" class="info-btn" data-help="help-mode" aria-expanded="false" aria-label="내 대사 표시 설명 보기">ⓘ</button>
+          <p id="help-mode" class="option-help" hidden><b>단계별 외우기</b>: 처음 외울 때 추천. ① 듣고 따라 말하기 → ② 보며 → ③ 단어 첫 글자 → ④ 반쯤 가리기 → ⑤ 안 보고 순서로, 잘 말한 대사마다 한 단계씩 올라가요(자세한 사용법은 3. 연습 탭의 📖 단계별 외우기 사용법). <b>첫 글자 힌트</b>는 어느 정도 외운 뒤, <b>숨기기</b>는 다 외웠는지 확인할 때 좋아요.</p>
+        </div>
         <div class="option-row">
           <label>통과 기준 <input id="opt-threshold" type="range" min="40" max="100" value="70"> <span id="opt-threshold-val">70%</span></label>
           <button type="button" class="info-btn" data-help="help-threshold" aria-expanded="false" aria-label="통과 기준 설명 보기">ⓘ</button>
@@ -199,6 +203,27 @@
           <label class="range-pick">범위 <select id="opt-range" aria-label="연습 범위"></select></label>
           <label class="loop-pick"><input id="opt-loop" type="checkbox"> 🔁 반복</label>
           <button id="btn-stats" class="ghost" type="button">📊 기록</button>
+        </div>
+      </details>
+      <!-- 단계별 외우기 사용법 (평소 접어 둠) -->
+      <details class="practice-panel guide-panel">
+        <summary>📖 단계별 외우기 사용법</summary>
+        <div class="guide-body">
+          <p>대사를 <b>처음 외울 때</b> 쓰는 모드예요. 대사마다 단계가 따로 올라가서, 쉬운 대사는 빨리 힌트가 줄고 어려운 대사는 오래 도와줘요.</p>
+          <ol class="guide-steps">
+            <li><b>① 듣고 따라 말하기</b> 앱이 내 대사를 먼저 읽어 줘요. 듣고 따라 말하세요.</li>
+            <li><b>② 보며 말하기</b> 대사를 보면서 말해요. 말한 낱말이 초록으로 칠해져요.</li>
+            <li><b>③ 단어 첫 글자</b> 단어마다 첫 글자만 보여요.</li>
+            <li><b>④ 반쯤 가리기</b> 낱말을 하나 걸러 밑줄 칸으로 가려요.</li>
+            <li><b>⑤ 안 보고 말하기</b> 외운 대로 말해요.</li>
+          </ol>
+          <ul class="guide-notes">
+            <li>통과 기준(기본 70%)을 넘으면 <b>한 단계 올라가고</b>, 절반도 못 맞히면 <b>한 단계 내려가요</b>.</li>
+            <li>위쪽 <b>'외운 대사 n/전체'</b>는 ⑤단계까지 간 대사 수예요. 대사 카드 이름 옆에는 지금 단계가 나와요.</li>
+            <li>요령: 위 🔁 반복 연습에서 장면 하나를 골라 반복하며 단계를 올리고, 다 외우면 '숨기기'로 전체를 확인하세요.</li>
+            <li>대본을 바꾸면 단계는 ①부터 다시 시작해요.</li>
+          </ul>
+          <p class="row guide-actions"><button id="btn-use-staged" class="primary" type="button">단계별 외우기로 바꾸기</button> <span id="staged-guide-status" class="note"></span></p>
         </div>
       </details>
       <ol id="transcript" class="transcript"></ol>
