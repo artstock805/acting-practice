@@ -198,7 +198,7 @@
       <div class="progress"><div id="progress-bar"></div></div>
       <!-- 범위·반복·기록은 평소 접어 두고 필요할 때만 열어 씀 -->
       <details class="practice-panel">
-        <summary>🔁 반복 연습</summary>
+        <summary>🔁 반복 연습 <span id="review-badge" class="review-badge"></span></summary>
         <div class="row range-bar">
           <label class="range-pick">범위 <select id="opt-range" aria-label="연습 범위"></select></label>
           <label class="loop-pick"><input id="opt-loop" type="checkbox"> 🔁 반복</label>
@@ -221,6 +221,7 @@
             <li>통과 기준(기본 70%)을 넘으면 <b>한 단계 올라가고</b>, 절반도 못 맞히면 <b>한 단계 내려가요</b>.</li>
             <li>위쪽 <b>'외운 대사 n/전체'</b>는 ⑤단계까지 간 대사 수예요. 대사 카드 이름 옆에는 지금 단계가 나와요.</li>
             <li>요령: 위 🔁 반복 연습에서 장면 하나를 골라 반복하며 단계를 올리고, 다 외우면 '숨기기'로 전체를 확인하세요.</li>
+            <li>연습한 대사는 <b>📅 오늘 복습할 대사</b>에 하루 뒤, 잘 말할수록 3일·7일·14일·30일 뒤에 다시 나와요(🔁 반복 연습의 범위에서 골라요).</li>
             <li>대본을 바꾸면 단계는 ①부터 다시 시작해요.</li>
           </ul>
           <p class="row guide-actions"><button id="btn-use-staged" class="primary" type="button">단계별 외우기로 바꾸기</button> <span id="staged-guide-status" class="note"></span></p>
@@ -284,6 +285,7 @@
   <script src="portraitqueue.js"></script>
   <script src="scriptversions.js"></script>
   <script src="memorize.js"></script>
+  <script src="review.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

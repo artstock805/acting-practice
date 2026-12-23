@@ -371,6 +371,8 @@ body.practice-mode .range-bar { flex: none; }
 .practice-panel { margin-top: 10px; }
 .practice-panel > summary { cursor: pointer; color: var(--muted); font-size: 0.9rem; width: fit-content; padding: 4px 0; }
 .practice-panel > .range-bar { margin-top: 6px; }
+.review-badge { margin-left: 6px; padding: 1px 8px; border-radius: 999px; background: var(--stage-3); color: var(--spot); font-size: 0.8rem; }
+.review-badge:empty { display: none; }
 /* 단계별 외우기 사용법 */
 .guide-body { margin-top: 6px; padding: 12px 14px; border-radius: var(--radius-sm); background: var(--stage-2); color: var(--paper); font-size: 0.9rem; line-height: 1.6; }
 .guide-body p { margin: 0 0 8px; }

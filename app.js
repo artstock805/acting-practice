@@ -17,6 +17,7 @@
   const AV = window.Avatars;
   const VS = window.ScriptVersions;
   const MZ = window.Memorize;
+  const RV = window.Review;
   const PQ = window.PortraitQueue.createPortraitQueue();  // 무료 그림 서비스 한도(45초에 1장) 때문에 한 장씩 받고 이 기기에 저장
   const LOG = window.PracticeLog.createLog();
   const NARRATOR_VOICE = { voiceURI: '', pitch: 1, rateScale: 0.95 };
@@ -26,7 +27,7 @@
   // 음성 인식은 대사마다 그 줄의 글자로 언어를 정함 (한국어 대본 속 영어 대사, 그 반대도 제대로 알아들음)
   const lineLocale = (item) => VC.localeOf(K.lineLanguage(speechOf(item), scriptLang()));
   const NARRATOR = '__narrator__';
-  const APP_VERSION = 'v75';  // 화면 아래에 표시 (휴대폰이 새 버전을 받았는지 확인용). sw.js의 CACHE 번호와 같이 올림
+  const APP_VERSION = 'v76';  // 화면 아래에 표시 (휴대폰이 새 버전을 받았는지 확인용). sw.js의 CACHE 번호와 같이 올림
   const DEFAULT_KEEP_GOING = 10;     // 계속 진행 기준(%): 인식률이 이보다 높으면 통과 기준 미달이어도 다음 대사로 진행
   const KEEP_GOING_PAUSE_MS = 1800;  // 넘어가기 전에 점수·틀린 곳을 보여 주는 시간
   const POST_SPEECH_GAP_MS = 350;  // 상대 대사가 끝나고 내 대사를 듣기 시작하기까지 쉬는 시간
@@ -190,7 +191,7 @@
     const sameText = text === state.text;
     if (!sameText) sceneArtRequest = null;   // 대본이 바뀌면 장면 그림 설명을 새로 받음
     update({ text, items, cast, index: 0, results: {}, mergeDismissed: [], insight: sameText ? state.insight : null, scenePlaces: sameText ? state.scenePlaces : null, sceneArt: undefined,
-      lineStats: sameText ? state.lineStats || {} : {}, lineStage: sameText ? state.lineStage || {} : {}, opts: sameText ? state.opts : { ...state.opts, range: 'all' }, aiPick: sameText ? state.aiPick : null,
+      lineStats: sameText ? state.lineStats || {} : {}, lineStage: sameText ? state.lineStage || {} : {}, review: sameText ? state.review || {} : {}, opts: sameText ? state.opts : { ...state.opts, range: 'all' }, aiPick: sameText ? state.aiPick : null,
       aiTrace: sameText ? state.aiTrace : null, insightTrace: sameText ? state.insightTrace : null });
     renderCast();
     enableTabs();
@@ -1071,7 +1072,10 @@
     const staged = state.opts.mode === 'staged'
       ? { lineStage: { ...(state.lineStage || {}), [index]: MZ.nextStage(MZ.stageOf(state.lineStage, index), score, state.opts.threshold / 100) } }
       : {};
-    update({ results: { ...state.results, [index]: score }, ...staged });
+    // 간격 반복: 연습한 내 대사마다 다음 복습 날짜를 정함 (모드와 상관없이)
+    const review = { ...(state.review || {}), [index]: RV.schedule((state.review || {})[index], score, state.opts.threshold / 100, RV.dayKey(new Date())) };
+    update({ results: { ...state.results, [index]: score }, ...staged, review });
+    renderReviewBadge();
     refreshTranscriptRow(index);
     if (state.opts.mode === 'staged') updateCounter();
   }
@@ -1103,7 +1107,18 @@
   // ---------- 연습 범위·기록 ----------
   const isMineName = (name) => !!(state.cast[name] && state.cast[name].mine);
   const weakIndexes = () => PP.weakLines(state.items, state.lineStats || {}, isMineName, state.opts.threshold / 100);
-  const practicePlan = () => PP.planIndexes(state.items, state.opts.range || 'all', { isMine: isMineName, weak: weakIndexes() });
+  // 오늘 복습할 내 대사 (간격 반복으로 복습 날짜가 오늘이거나 지난 대사)
+  const reviewIndexes = () => RV.dueIndexes(state.review, state.items.map((it, i) => (it.type === 'line' && isMineName(it.character) ? i : -1)).filter((i) => i >= 0), RV.dayKey(new Date()));
+  // 복습 범위는 약한 대사처럼 바로 앞 상대 대사와 함께 이어서 연습
+  const practicePlan = () => (state.opts.range === 'review'
+    ? PP.planIndexes(state.items, 'weak', { isMine: isMineName, weak: reviewIndexes() })
+    : PP.planIndexes(state.items, state.opts.range || 'all', { isMine: isMineName, weak: weakIndexes() }));
+
+  // 🔁 반복 연습 제목 옆에 오늘 복습할 개수
+  function renderReviewBadge() {
+    const n = reviewIndexes().length;
+    $('review-badge').textContent = n ? `📅 오늘 복습 ${n}` : '';
+  }
   const RANGE_TITLE_MAX = 18;
 
   // 채점 결과를 대사별 기록(약한 대사 판단)과 날짜별 연습 기록에 남김
@@ -1116,13 +1131,17 @@
 
   function renderRangeOptions() {
     const scenes = PP.scenesOf(state.items).map((s) => [s.key, s.title.length > RANGE_TITLE_MAX ? s.title.slice(0, RANGE_TITLE_MAX) + '…' : s.title]);
-    const options = [['all', '전체'], ...scenes, ['weak', `⚠ 약한 대사만 (${weakIndexes().length})`]];
+    const options = [['all', '전체'], ['review', `📅 오늘 복습할 대사 (${reviewIndexes().length})`], ...scenes, ['weak', `⚠ 약한 대사만 (${weakIndexes().length})`]];
     $('opt-range').replaceChildren(...options.map(([value, label]) => el('option', { value, textContent: label })));
     $('opt-range').value = options.some(([v]) => v === state.opts.range) ? state.opts.range : 'all';
     $('opt-loop').checked = !!state.opts.loop;
+    renderReviewBadge();
   }
 
   function showNoWeakLines() {
+    if (state.opts.range === 'review') {
+      return renderLineCard({ who: '📅 오늘 복습', note: '', text: '오늘 복습할 대사가 없어요. 연습한 대사는 하루 뒤, 통과할수록 3일·7일·14일·30일 뒤에 여기 다시 나와요.', mine: false, hidden: false });
+    }
     renderLineCard({ who: '⚠ 약한 대사', note: '', text: '통과 기준보다 낮게 나온 대사가 없어요. 전체나 장면을 골라 연습해 보세요.', mine: false, hidden: false });
   }
 
