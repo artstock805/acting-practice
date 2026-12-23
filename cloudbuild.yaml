@@ -10,8 +10,9 @@ substitutions:
 steps:
   - id: test
     name: node:22-alpine
-    entrypoint: node
-    args: ['--test']
+    entrypoint: sh
+    # 서버가 쓰는 패키지(ws·@google-cloud/speech)를 깔고 나서 테스트
+    args: ['-c', 'npm ci --omit=dev --ignore-scripts && node --test']
 
   - id: build
     name: gcr.io/cloud-builders/docker
